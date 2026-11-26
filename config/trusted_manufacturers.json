@@ -1,0 +1,407 @@
+{
+ "_comment": "Edit freely. Matching ignores case, punctuation and suffixes like Inc/Corp/Ltd/Electronics. Aliases cover subsidiaries/acquisitions.",
+ "manufacturers": [
+  {
+   "name": "Texas Instruments",
+   "aliases": [
+    "TI"
+   ]
+  },
+  {
+   "name": "Analog Devices",
+   "aliases": [
+    "ADI",
+    "Linear Technology",
+    "Maxim Integrated",
+    "Maxim"
+   ]
+  },
+  {
+   "name": "STMicroelectronics",
+   "aliases": [
+    "ST",
+    "STMicro"
+   ]
+  },
+  {
+   "name": "Microchip Technology",
+   "aliases": [
+    "Microchip",
+    "Atmel",
+    "Microsemi"
+   ]
+  },
+  {
+   "name": "NXP",
+   "aliases": [
+    "NXP Semiconductors",
+    "Freescale"
+   ]
+  },
+  {
+   "name": "Infineon",
+   "aliases": [
+    "Infineon Technologies",
+    "Cypress",
+    "International Rectifier"
+   ]
+  },
+  {
+   "name": "onsemi",
+   "aliases": [
+    "ON Semiconductor",
+    "Fairchild"
+   ]
+  },
+  {
+   "name": "Renesas",
+   "aliases": [
+    "Renesas Electronics",
+    "Intersil",
+    "IDT",
+    "Dialog Semiconductor"
+   ]
+  },
+  {
+   "name": "Nordic Semiconductor",
+   "aliases": [
+    "Nordic"
+   ]
+  },
+  {
+   "name": "Silicon Labs",
+   "aliases": [
+    "Silicon Laboratories",
+    "SiLabs"
+   ]
+  },
+  {
+   "name": "Espressif",
+   "aliases": [
+    "Espressif Systems"
+   ]
+  },
+  {
+   "name": "u-blox",
+   "aliases": [
+    "ublox"
+   ]
+  },
+  {
+   "name": "Qorvo",
+   "aliases": []
+  },
+  {
+   "name": "Skyworks",
+   "aliases": [
+    "Skyworks Solutions"
+   ]
+  },
+  {
+   "name": "Diodes Incorporated",
+   "aliases": [
+    "Diodes",
+    "Zetex"
+   ]
+  },
+  {
+   "name": "Nexperia",
+   "aliases": []
+  },
+  {
+   "name": "ROHM",
+   "aliases": [
+    "ROHM Semiconductor",
+    "Lapis"
+   ]
+  },
+  {
+   "name": "Toshiba",
+   "aliases": [
+    "Toshiba Electronic Devices and Storage"
+   ]
+  },
+  {
+   "name": "Vishay",
+   "aliases": [
+    "Vishay Dale",
+    "Vishay Siliconix",
+    "Vishay Semiconductors",
+    "Vishay Beyschlag",
+    "Vishay Sprague"
+   ]
+  },
+  {
+   "name": "Monolithic Power Systems",
+   "aliases": [
+    "MPS"
+   ]
+  },
+  {
+   "name": "Power Integrations",
+   "aliases": []
+  },
+  {
+   "name": "Littelfuse",
+   "aliases": []
+  },
+  {
+   "name": "Bourns",
+   "aliases": []
+  },
+  {
+   "name": "Semtech",
+   "aliases": []
+  },
+  {
+   "name": "Allegro MicroSystems",
+   "aliases": [
+    "Allegro"
+   ]
+  },
+  {
+   "name": "Bosch Sensortec",
+   "aliases": [
+    "Bosch"
+   ]
+  },
+  {
+   "name": "TDK",
+   "aliases": [
+    "TDK InvenSense",
+    "InvenSense",
+    "EPCOS",
+    "TDK-Lambda"
+   ]
+  },
+  {
+   "name": "Murata",
+   "aliases": [
+    "Murata Manufacturing",
+    "Murata Electronics"
+   ]
+  },
+  {
+   "name": "Samsung Electro-Mechanics",
+   "aliases": [
+    "Samsung",
+    "SEMCO"
+   ]
+  },
+  {
+   "name": "Yageo",
+   "aliases": [
+    "Phycomp"
+   ]
+  },
+  {
+   "name": "KEMET",
+   "aliases": []
+  },
+  {
+   "name": "AVX",
+   "aliases": [
+    "KYOCERA AVX",
+    "Kyocera"
+   ]
+  },
+  {
+   "name": "Taiyo Yuden",
+   "aliases": []
+  },
+  {
+   "name": "Panasonic",
+   "aliases": [
+    "Panasonic Electronic Components"
+   ]
+  },
+  {
+   "name": "Nichicon",
+   "aliases": []
+  },
+  {
+   "name": "Rubycon",
+   "aliases": []
+  },
+  {
+   "name": "Wurth Elektronik",
+   "aliases": [
+    "Würth Elektronik",
+    "Wurth",
+    "Würth"
+   ]
+  },
+  {
+   "name": "Coilcraft",
+   "aliases": []
+  },
+  {
+   "name": "Sumida",
+   "aliases": []
+  },
+  {
+   "name": "Abracon",
+   "aliases": []
+  },
+  {
+   "name": "Epson",
+   "aliases": [
+    "Seiko Epson"
+   ]
+  },
+  {
+   "name": "ECS",
+   "aliases": [
+    "ECS Inc"
+   ]
+  },
+  {
+   "name": "NDK",
+   "aliases": [
+    "Nihon Dempa Kogyo"
+   ]
+  },
+  {
+   "name": "TXC",
+   "aliases": [
+    "TXC Corporation"
+   ]
+  },
+  {
+   "name": "KOA Speer",
+   "aliases": [
+    "KOA"
+   ]
+  },
+  {
+   "name": "Stackpole",
+   "aliases": [
+    "Stackpole Electronics"
+   ]
+  },
+  {
+   "name": "Susumu",
+   "aliases": []
+  },
+  {
+   "name": "Ohmite",
+   "aliases": []
+  },
+  {
+   "name": "TE Connectivity",
+   "aliases": [
+    "TE",
+    "AMP",
+    "Tyco"
+   ]
+  },
+  {
+   "name": "Molex",
+   "aliases": []
+  },
+  {
+   "name": "Amphenol",
+   "aliases": [
+    "Amphenol ICC",
+    "Amphenol FCI",
+    "FCI"
+   ]
+  },
+  {
+   "name": "Hirose",
+   "aliases": [
+    "Hirose Electric"
+   ]
+  },
+  {
+   "name": "JST",
+   "aliases": [
+    "JST Sales America",
+    "J.S.T."
+   ]
+  },
+  {
+   "name": "Samtec",
+   "aliases": []
+  },
+  {
+   "name": "Harwin",
+   "aliases": []
+  },
+  {
+   "name": "Phoenix Contact",
+   "aliases": []
+  },
+  {
+   "name": "Würth Connectors",
+   "aliases": []
+  },
+  {
+   "name": "Omron",
+   "aliases": [
+    "Omron Electronics"
+   ]
+  },
+  {
+   "name": "C&K",
+   "aliases": [
+    "C&K Components"
+   ]
+  },
+  {
+   "name": "E-Switch",
+   "aliases": []
+  },
+  {
+   "name": "Kingbright",
+   "aliases": []
+  },
+  {
+   "name": "Lite-On",
+   "aliases": [
+    "Lite-On Inc",
+    "LITEON"
+   ]
+  },
+  {
+   "name": "OSRAM",
+   "aliases": [
+    "ams OSRAM",
+    "ams",
+    "OSRAM Opto"
+   ]
+  },
+  {
+   "name": "Broadcom",
+   "aliases": [
+    "Avago"
+   ]
+  },
+  {
+   "name": "Wolfspeed",
+   "aliases": [
+    "Cree"
+   ]
+  },
+  {
+   "name": "Keystone Electronics",
+   "aliases": [
+    "Keystone"
+   ]
+  },
+  {
+   "name": "Sensirion",
+   "aliases": []
+  },
+  {
+   "name": "Amphenol RF",
+   "aliases": []
+  },
+  {
+   "name": "Johanson Technology",
+   "aliases": [
+    "Johanson"
+   ]
+  }
+ ]
+}
