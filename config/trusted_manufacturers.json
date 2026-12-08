@@ -276,7 +276,9 @@
   {
    "name": "Stackpole",
    "aliases": [
-    "Stackpole Electronics"
+    "Stackpole Electronics",
+    "SEI",
+    "Stackpole Electronics Inc"
    ]
   },
   {
@@ -401,6 +403,40 @@
    "name": "Johanson Technology",
    "aliases": [
     "Johanson"
+   ]
+  },
+  {
+   "name": "Inolux",
+   "aliases": [
+    "Inolux Corporation"
+   ]
+  },
+  {
+   "name": "Global Connector Technology",
+   "aliases": [
+    "GCT",
+    "Global Connector Technology Ltd"
+   ]
+  },
+  {
+   "name": "3PEAK",
+   "aliases": [
+    "3Peak",
+    "3PEAK Incorporated"
+   ]
+  },
+  {
+   "name": "Macronix",
+   "aliases": [
+    "Macronix International",
+    "MXIC"
+   ]
+  },
+  {
+   "name": "Consonance",
+   "aliases": [
+    "Consonance Electronics",
+    "Shanghai Consonance"
    ]
   }
  ]

@@ -1,19 +1,20 @@
 {
-  "currency": "ZAR",
+  "currency": "USD",
+  "default_distributor": "both",
   "digikey": {
     "client_id": "",
     "client_secret": "",
     "locale_site": "ZA",
     "locale_language": "en",
-    "locale_currency": "ZAR",
+    "locale_currency": "USD",
     "skip_digireel": true
   },
   "mouser": {
     "api_key": ""
   },
   "fx_rates_to_target": {
-    "USD": 18.0,
-    "EUR": 19.5
+    "ZAR": 0.059,
+    "EUR": 1.12
   },
   "cache_hours": 12,
   "max_alternatives_checked": 6,

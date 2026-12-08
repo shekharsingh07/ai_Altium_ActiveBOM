@@ -120,6 +120,7 @@ class BomLine:
     fixes: list[str] = field(default_factory=list)      # suggested fixes in Altium
     action: str = ""                                    # what the tool did about the missing data
     skip_reason: str = ""                               # set in --strict mode
+    wants_suggestion: bool = False                      # no exact part identified -> propose part + alternative
 
 
 MPN_KEY_RE = re.compile(r"^(manufacturer[ _]?part[ _]?(number|no\.?)|mfr[ _.]?(part[ _]?)?(number|no\.?|#)|mpn|part[ _]?number)[ _]?(\d*)$", re.I)
@@ -278,6 +279,7 @@ def analyse_missing_data(lines: list[BomLine], strict: bool) -> None:
                 ln.skip_reason = "strict: MPN without manufacturer"
             else:
                 ln.action = "Searched by MPN only (any manufacturer)"
+        ln.wants_suggestion = (not ln.mpn and not ln.supplier_pns) or (bool(ln.mpn) and not ln.manufacturer)
         if ln.qty_per_board is None:
             ln.issues.append("Quantity not found in schematics (assumed 1/board)")
             ln.fixes.append("Check Design Item ID/Comment match the schematic, or use --quantities")
@@ -286,7 +288,8 @@ def analyse_missing_data(lines: list[BomLine], strict: bool) -> None:
         if not ln.description:
             ln.issues.append("No description")
         if ln.skip_reason:
-            ln.action = "Skipped (strict mode)"
+            ln.action = ("Not costed (strict mode) - suggested part + alternative proposed for review"
+                         if ln.wants_suggestion else "Skipped (strict mode)")
 
 
 # --------------------------------------------------------------------------------------
@@ -362,7 +365,8 @@ def schematic_components(schdocs: list[Path]) -> tuple[list[dict], list[str]]:
         local: dict[int, dict] = {}
         for idx, r in enumerate(objs):
             if r.get("RECORD") == "1":
-                kind = r.get("COMPONENTKIND", "0")
+                kind = (r.get("COMPONENTKINDVERSION3") or r.get("COMPONENTKINDVERSION2")
+                        or r.get("COMPONENTKIND") or "0")
                 local[idx] = {
                     "design_item_id": r.get("DESIGNITEMID", "") or r.get("LIBREFERENCE", ""),
                     "libref": r.get("LIBREFERENCE", ""),
@@ -522,7 +526,7 @@ DIELECTRIC_OK = {  # spec -> acceptable dielectrics (equal or better)
 }
 VOLT_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?(?![A-Za-z0-9])", re.I)
 TOL_RE = re.compile(r"±?\s*(\d+(?:\.\d+)?)\s*%")
-VAL_RE = re.compile(r"(?<![\w.])(\d+)(?:[.,](\d+))?(?:([pnuµμmkKMGR])(\d+)|\s*([pnuµμmkKMGR])?)\s*(ohms?|Ω|F|H)?"
+VAL_RE = re.compile(r"(?<![A-Za-z0-9.\-/])(\d+)(?:[.,](\d+))?(?:([pnuµμmkKMGR])(\d+)|\s*([pnuµμmkKMGR])?)\s*(ohms?|Ω|F|H)?"
                     r"(?![A-Za-z0-9])", re.I)
 PREFIX = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3,
           "M": 1e6, "G": 1e9, "R": 1.0, "r": 1.0, "": 1.0}
@@ -575,7 +579,9 @@ def _iter_values(text: str, kind: str, strict_units: bool = False):
         pre = m.group(3) or m.group(5) or ""
         unit_l = unit.lower()
         whole = m.group(0).strip()
-        if not pre and not unit and whole in PKG_CODES:
+        if not pre and not unit and (whole in PKG_CODES or whole in METRIC_TO_IMPERIAL):
+            continue
+        if not pre and not unit and text[m.end():m.end() + 1] == "/":   # e.g. 1/16 W
             continue
         if kind == "res":
             if unit and unit_l not in ("ohm", "ohms", "ω"):
@@ -607,8 +613,8 @@ def _iter_values(text: str, kind: str, strict_units: bool = False):
         yield num * PREFIX.get(pre if kind == "res" else pre.lower() if pre != "M" else "m", 1.0)
 
 
-def parse_value(text: str, kind: str) -> Optional[float]:
-    return next(_iter_values(text or "", kind), None)
+def parse_value(text: str, kind: str, strict_units: bool = False) -> Optional[float]:
+    return next(_iter_values(text or "", kind, strict_units), None)
 
 
 def fmt_value(v: float, kind: str) -> str:
@@ -680,8 +686,9 @@ def build_passive_spec(ln: "BomLine") -> Optional[PassiveSpec]:
         return ""
 
     free = " ".join(x for x in (ln.comment, ln.description, ln.design_item_id) if x)
-    spec.value = next((v for v in (parse_value(pget("value"), kind), parse_value(ln.comment, kind),
-                                   parse_value(ln.design_item_id, kind), parse_value(ln.description, kind))
+    did = "" if re.match(r"^(CMP|PRT|CPN|PN)[-_]", ln.design_item_id, re.I) else ln.design_item_id
+    spec.value = next((v for v in (parse_value(pget("value"), kind), parse_value(ln.comment, kind, True),
+                                   parse_value(did, kind, True), parse_value(ln.description, kind, True))
                        if v is not None), None)
     spec.package = find_package(pget("package"), plow.get("footprint", ""), ln.comment, ln.design_item_id,
                                 ln.description)
@@ -751,15 +758,26 @@ def passive_keywords(spec: PassiveSpec) -> tuple[str, str]:
 # --------------------------------------------------------------------------------------
 
 DEFAULT_SETTINGS = {
-    "currency": "ZAR",
+    "currency": "USD",
     "digikey": {"client_id": "", "client_secret": "", "locale_site": "ZA", "locale_language": "en",
-                "locale_currency": "ZAR", "base_url": "https://api.digikey.com", "skip_digireel": True},
+                "locale_currency": "USD", "base_url": "https://api.digikey.com", "skip_digireel": True},
     "mouser": {"api_key": "", "base_url": "https://api.mouser.com"},
-    "fx_rates_to_target": {},   # e.g. {"USD": 18.2, "EUR": 19.6}  -> 1 USD = 18.2 ZAR
+    "fx_rates_to_target": {},   # e.g. {"ZAR": 0.059, "EUR": 1.12}  -> 1 ZAR = 0.059 USD
     "cache_hours": 12,
     "max_alternatives_checked": 6,
     "prefer_trusted_for_best": True,
+    "default_distributor": "both",   # "both" | "digikey" | "mouser" - used when --distributor is not given
 }
+
+DISTRIBUTOR_CHOICES = ("both", "digikey", "mouser")
+DISTRIBUTOR_LABELS = {"both": "Digi-Key + Mouser", "digikey": "Digi-Key only", "mouser": "Mouser only"}
+_DISTRIBUTOR_ALIASES = {"both": "both", "all": "both", "digikey": "digikey", "digi-key": "digikey", "dk": "digikey",
+                        "mouser": "mouser", "mo": "mouser"}
+
+
+def parse_distributor(value: Optional[str]) -> Optional[str]:
+    """Normalise a distributor choice ('Digi-Key', 'dk', 'Mouser', 'both', ...); None if unrecognised."""
+    return _DISTRIBUTOR_ALIASES.get(re.sub(r"[\s_]+", "", str(value or "").lower()))
 
 
 def load_settings(path: Optional[str]) -> dict:
@@ -973,7 +991,7 @@ class DigiKey:
         return {"Authorization": f"Bearer {self.token}", "X-DIGIKEY-Client-Id": self.cfg["client_id"],
                 "X-DIGIKEY-Locale-Site": self.cfg.get("locale_site", "ZA"),
                 "X-DIGIKEY-Locale-Language": self.cfg.get("locale_language", "en"),
-                "X-DIGIKEY-Locale-Currency": self.cfg.get("locale_currency", "ZAR"),
+                "X-DIGIKEY-Locale-Currency": self.cfg.get("locale_currency", "USD"),
                 "Content-Type": "application/json", "Accept": "application/json"}
 
     def _req(self, method: str, path: str, body: Optional[dict] = None) -> Optional[dict]:
@@ -1017,7 +1035,7 @@ class DigiKey:
 
     def offers_from_products(self, products: list[dict]) -> list[Offer]:
         out = []
-        cur = self.cfg.get("locale_currency", "ZAR")
+        cur = self.cfg.get("locale_currency", "USD")
         for p in products:
             mfr = (p.get("Manufacturer") or {}).get("Name", "")
             mpn = p.get("ManufacturerProductNumber", "")
@@ -1158,6 +1176,7 @@ STATUS_NOSTOCK = "No stock"
 STATUS_NOTFOUND = "Not found"
 STATUS_NOPRICE = "No price"
 STATUS_SKIPPED = "Needs data - skipped"
+STATUS_SUGGEST = "Needs data - suggestion only"
 
 
 def best_offer(offers: list[Offer], need: int, trusted: TrustedList, prefer_trusted: bool) -> tuple[Optional[Offer], str]:
@@ -1215,11 +1234,20 @@ class LineResult:
     alt_note: str = ""
     errors: list[str] = field(default_factory=list)
     parametric: bool = False
+    suggested: Optional[Offer] = None      # proposed part for a line with missing MPN/manufacturer
+    suggest_source: str = ""
 
     def recommendation(self) -> tuple[str, Optional[Offer]]:
         b, a = self.best, self.alt
         if self.status == STATUS_SKIPPED:
             return "Fix missing data (see Needs Data sheet)", None
+        if self.status == STATUS_SUGGEST:
+            s_ = self.suggested
+            return (f"Review suggested {s_.manufacturer} {s_.mpn} / alt "
+                    f"{(self.alt.manufacturer + ' ' + self.alt.mpn) if self.alt else 'none'} - add MPN in Altium"), None
+        if self.suggested and self.status == STATUS_OK and b is self.suggested:
+            alt = f"; alt {self.alt.manufacturer} {self.alt.mpn}" if self.alt else ""
+            return f"Buy {b.distributor} {b.dist_pn} (suggested {b.manufacturer} {b.mpn} - verify{alt})", b
         if self.status == STATUS_OK and b and not b.is_risky_lifecycle:
             if self.parametric:
                 return f"Buy {b.distributor} {b.dist_pn} ({b.manufacturer} {b.mpn}) - generic match, check specs", b
@@ -1303,8 +1331,20 @@ class Engine:
         if need <= 0:
             res.status = "Qty 0 - skipped"
             return res
-        if ln.skip_reason:
+        if ln.skip_reason and not ln.wants_suggestion:
             res.status = STATUS_SKIPPED
+            return res
+        if ln.skip_reason:
+            # strict: don't cost it, but still propose a part + alternative for the engineer to review
+            if ln.mpn:
+                res.offers = self.offers_for(ln.mpn, "", None, res.errors)
+            elif ln.passive and ln.passive.usable:
+                res.offers = self.parametric_offers(ln.passive, res.errors)
+                res.parametric = True
+            self.price(res.offers, need)
+            self.suggest(res)
+            res.status = STATUS_SUGGEST if res.suggested else STATUS_SKIPPED
+            res.best = None
             return res
         if ln.mpn or ln.supplier_pns:
             res.offers = self.offers_for(ln.mpn, ln.manufacturer, ln.supplier_pns, res.errors)
@@ -1320,12 +1360,104 @@ class Engine:
         res.dk = cheapest_by_dist(res.offers, "Digi-Key", self.trusted, pt)
         res.mo = cheapest_by_dist(res.offers, "Mouser", self.trusted, pt)
         res.best, res.status = best_offer(res.offers, need, self.trusted, self.s.get("prefer_trusted_for_best", True))
+        if ln.wants_suggestion:
+            self.suggest(res)
+            if res.suggested:
+                res.best, res.status = res.suggested, STATUS_OK
+                pt = self.s.get("prefer_trusted_for_best", True)
+                res.dk = cheapest_by_dist(res.offers, "Digi-Key", self.trusted, pt)
+                res.mo = cheapest_by_dist(res.offers, "Mouser", self.trusted, pt)
+                return res
         lifecycle_risk = res.best is not None and res.best.is_risky_lifecycle
         if res.status != STATUS_OK or lifecycle_risk:
             self.find_alternative(res)
             if lifecycle_risk and not res.alt_note:
                 res.alt_note = f"Lifecycle: {res.best.lifecycle}"
         return res
+
+    def description_offers(self, res: LineResult, exclude: set) -> list[Offer]:
+        """In-stock, trusted-manufacturer offers found by searching the line's description.
+        If the line names a package size, results must have the same one."""
+        ln = res.line
+        text = ln.description or ln.comment
+        if not text or len(text) < 4:
+            return []
+        pkg = find_package(ln.description, ln.comment, ln.params.get("Footprint", ""), ln.design_item_id)
+        offs: list[Offer] = []
+        if self.dk and self.dk.enabled:
+            try:
+                offs += self.dk.offers_from_products(self.dk.keyword(text, limit=25, in_stock=True).get("Products") or [])
+            except Exception as e:  # noqa: BLE001
+                res.errors.append(f"Digi-Key description search: {e}")
+        if self.mo and self.mo.enabled:
+            try:
+                offs += self.mo.offers_from_parts(self.mo.keyword(text, 25, True))
+            except Exception as e:  # noqa: BLE001
+                res.errors.append(f"Mouser description search: {e}")
+        out = []
+        for o in offs:
+            if norm_mpn(o.mpn) in exclude or not self.trusted.match(o.manufacturer):
+                continue
+            if pkg and find_package(o.description) not in ("", pkg):
+                continue
+            out.append(o)
+        return out
+
+    def suggest(self, res: LineResult) -> None:
+        """For lines with no MPN (or no manufacturer): propose a part and an alternative from a
+        different manufacturer, both able to ship the full quantity from stock."""
+        ln, need = res.line, res.need
+        pools: list[tuple[list[Offer], str]] = []
+        if res.offers:
+            basis = ("same MPN, any manufacturer" if ln.mpn else
+                     f"value/package match: {ln.passive.describe()}" if res.parametric and ln.passive else
+                     "Design Item ID match")
+            pools.append((res.offers, basis))
+        if ln.passive and ln.passive.usable and not res.parametric and not ln.mpn:
+            offs = self.parametric_offers(ln.passive, res.errors)
+            self.price(offs, need)
+            pools.append((offs, f"value/package match: {ln.passive.describe()}"))
+        cands: list[tuple[Offer, str]] = []
+        for offs, basis in pools:
+            cands += [(o, basis) for o in offs if o.ext_price_target is not None and o.stock >= o.order_qty]
+        if not cands and (ln.passive is None or not ln.passive.usable):
+            offs = self.description_offers(res, exclude={norm_mpn(ln.mpn)} if ln.mpn else set())
+            self.price(offs, need)
+            cands += [(o, "description match") for o in offs
+                      if o.ext_price_target is not None and o.stock >= o.order_qty]
+        if not cands:
+            res.alt_note = "No in-stock part found to suggest - manual sourcing needed"
+            return
+        pt = self.s.get("prefer_trusted_for_best", True)
+
+        def key(c):
+            o = c[0]
+            return (0 if (not pt or self.trusted.match(o.manufacturer)) else 1, o.ext_price_target,
+                    o.lead_weeks if o.lead_weeks is not None else 999)
+
+        cands.sort(key=key)
+        # one entry per manufacturer+MPN (cheapest distributor offer wins)
+        seen, uniq = set(), []
+        for c in cands:
+            k = (norm_mfr(c[0].manufacturer), norm_mpn(c[0].mpn))
+            if k not in seen:
+                seen.add(k)
+                uniq.append(c)
+        res.suggested, res.suggest_source = uniq[0]
+        first_mfr = norm_mfr(res.suggested.manufacturer)
+        alt = next((c for c in uniq[1:] if norm_mfr(c[0].manufacturer) != first_mfr), None) \
+            or (uniq[1] if len(uniq) > 1 else None)
+        if alt:
+            res.alt, res.alt_source = alt[0], f"Second suggestion ({alt[1]})"
+            res.alt_note = ("Different manufacturer" if norm_mfr(alt[0].manufacturer) != first_mfr
+                            else "Same manufacturer - no other maker found in stock") + " - verify before use"
+            if not self.trusted.match(alt[0].manufacturer):
+                res.alt_note += "; NOT on trusted list"
+        else:
+            res.alt_note = "Only one in-stock match found"
+        ln.mpn_source = f"SUGGESTED ({res.suggest_source}) - verify"
+        if res.suggest_source == "description match":
+            res.alt_note += "; description-based: check form/fit/function & footprint"
 
     def find_alternative(self, res: LineResult) -> None:
         need = res.need
@@ -1468,7 +1600,8 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
                 o.lead_weeks, o.lifecycle, o.url]
 
     status_fill = {STATUS_OK: "C8E6C9", STATUS_PARTIAL: "FFE0B2", STATUS_NOSTOCK: "FFCDD2",
-                   STATUS_NOTFOUND: "E0E0E0", STATUS_NOPRICE: "E0E0E0", STATUS_SKIPPED: "FFF59D"}
+                   STATUS_NOTFOUND: "E0E0E0", STATUS_NOPRICE: "E0E0E0", STATUS_SKIPPED: "FFF59D",
+                   STATUS_SUGGEST: "FFF59D"}
     r = 3
     for res in results:
         ln, b, a = res.line, res.best, res.alt
@@ -1476,7 +1609,8 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
         if res.dk and res.mo and res.dk.ext_price_target is not None and res.mo.ext_price_target is not None \
                 and res.status == STATUS_OK and res.dk.stock >= res.dk.order_qty and res.mo.stock >= res.mo.order_qty:
             saving = _r(abs(res.dk.ext_price_target - res.mo.ext_price_target), 2)
-        mfr_shown = ln.manufacturer or (b.manufacturer if b else "")
+        sug = res.suggested
+        mfr_shown = ln.manufacturer or (sug.manufacturer if sug else b.manufacturer if b else "")
         notes = list(ln.notes) + res.errors
         for o in (res.dk, res.mo):
             if o and o.fx_note and "NO FX" in o.fx_note:
@@ -1485,7 +1619,7 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
             notes.insert(0, ln.action)
         if ln.skip_reason:
             notes.insert(0, ln.skip_reason)
-        mpn_shown = ln.mpn or (b.mpn if b and b.ext_price_target is not None else "")
+        mpn_shown = ln.mpn or (sug.mpn if sug else b.mpn if b and b.ext_price_target is not None else "")
         row = [ln.index, ", ".join(ln.designators), ln.qty_per_board if ln.qty_per_board is not None else 1,
                ln.qty_source or "assumed", res.need, ln.description, ln.comment, mfr_shown, mpn_shown, ln.mpn_source,
                ("Yes" if trusted.match(mfr_shown) else "No") if mfr_shown else "Unknown",
@@ -1541,6 +1675,7 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
         ("Build quantity (boards)", meta["build_qty"]),
         ("Attrition / overage %", meta["attrition"]),
         ("Currency", cur),
+        ("Distributor(s) queried", meta.get("distributor", "")),
         ("Run at", meta["run_at"]),
         ("BOM lines", len(results)),
         ("", ""),
@@ -1551,8 +1686,9 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
         ("Lines with an alternative proposed", f'=COUNTIF({rng("Alt MPN")},"?*")'),
         ("Lines from non-trusted manufacturers", f'=COUNTIF({rng("Trusted Mfr")},"No")'),
         ("Lines with missing BOM data (see Needs Data)", f'=COUNTIF({rng("Data Issues")},"?*")'),
-        ("Lines skipped for missing data (strict mode)", f'=COUNTIF({rng("Stock Status")},"{STATUS_SKIPPED}")'),
+        ("Lines not costed for missing data (strict mode)", f'=COUNTIF({rng("Stock Status")},"Needs data*")'),
         ("Generic passives matched by value/package", sum(1 for x in results if x.parametric)),
+        ("Lines with a suggested part (no MPN / manufacturer)", sum(1 for x in results if x.suggested)),
         ("", ""),
         (f"Planned total - best option, or alternative where no stock ({cur})",
          f'=SUM({rng(f"Planned Ext. Cost ({cur})")})'),
@@ -1583,7 +1719,10 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
     # ---- Needs Data sheet
     nd = wb.create_sheet("Needs Data", 1)
     nd_hdr = ["Line", "Designators", "Design Item ID", "Comment", "Description", "Footprint", "Missing / Issues",
-              "What the tool did", "Result", "Suggested fix in Altium"]
+              "What the tool did", "Result",
+              "Suggested Mfr", "Suggested MPN", "Suggested from", f"Suggested Unit ({cur})", "Suggested Stock",
+              "Alt Mfr", "Alt MPN", "Alt from", f"Alt Unit ({cur})", "Alt Stock", "Basis / caution",
+              "Suggested fix in Altium"]
     nd.append(nd_hdr)
     for i in range(1, len(nd_hdr) + 1):
         c = nd.cell(row=1, column=i)
@@ -1599,14 +1738,27 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
             result += f": {res.best.manufacturer} {res.best.mpn} @ {res.best.distributor}"
         if res.alt:
             result += f" | alt {res.alt.manufacturer} {res.alt.mpn}"
+        sg = res.suggested
+        al = res.alt if sg else None
+        fix = "\n".join(dict.fromkeys(ln.fixes))
+        if sg:
+            fix = (f"Set 'Manufacturer 1' = {sg.manufacturer}, 'Manufacturer Part Number 1' = {sg.mpn} "
+                   f"(after checking it)\n") + fix
         nd.append([ln.index, ", ".join(ln.designators), ln.design_item_id, ln.comment, ln.description,
                    ln.params.get("Footprint", ""), "\n".join(ln.issues), ln.action or "-", result,
-                   "\n".join(dict.fromkeys(ln.fixes))])
+                   sg.manufacturer if sg else "", sg.mpn if sg else "",
+                   f"{sg.distributor} {sg.dist_pn}" if sg else "", _r(sg.unit_price_target) if sg else None,
+                   sg.stock if sg else None,
+                   al.manufacturer if al else "", al.mpn if al else "",
+                   f"{al.distributor} {al.dist_pn}" if al else "", _r(al.unit_price_target) if al else None,
+                   al.stock if al else None,
+                   (res.suggest_source + ("; " + res.alt_note if res.alt_note else "")) if sg else res.alt_note,
+                   fix])
         for c in nd[nd.max_row]:
             c.alignment = Alignment(wrap_text=True, vertical="top")
     if nd.max_row == 1:
         nd.append(["", "", "", "", "", "", "No missing data found"])
-    for i, w in enumerate([6, 18, 20, 14, 30, 18, 46, 34, 40, 46], 1):
+    for i, w in enumerate([6, 18, 20, 14, 30, 18, 46, 34, 40, 18, 22, 24, 12, 10, 18, 22, 24, 12, 10, 40, 50], 1):
         nd.column_dimensions[get_column_letter(i)].width = w
     nd.freeze_panes = "B2"
 
@@ -1617,7 +1769,124 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
     for w in warnings:
         ns.append([w])
     ns.column_dimensions["A"].width = 140
+    write_bom_summary(wb, results, meta)
     wb.save(path)
+
+
+def best_choice(res: LineResult) -> tuple[Optional[Offer], str]:
+    """The part the tool would buy for this line, plus a short note."""
+    if res.status == STATUS_SUGGEST and res.suggested:
+        return res.suggested, "Suggestion only (strict mode) - not costed"
+    rec_txt, rec_o = res.recommendation()
+    if rec_o is None:
+        return None, rec_txt
+    ln = res.line
+    same = bool(ln.mpn) and norm_mpn(rec_o.mpn) == norm_mpn(ln.mpn)
+    if res.suggested is rec_o:
+        note = ("Manufacturer chosen (none in BomDoc) - verify" if ln.mpn
+                else "Suggested (no MPN in BomDoc) - verify")
+    elif res.status == STATUS_OK and same:
+        note = "BomDoc part - in stock"
+    elif rec_o is res.alt:
+        note = f"Alternative ({res.status.lower()} for BomDoc part) - verify"
+    elif res.parametric:
+        note = "Generic value/package match - verify"
+    elif res.status == STATUS_OK:
+        note = "In stock"
+    else:
+        note = rec_txt
+    if not ln.mpn and ln.supplier_pns:
+        note += "; BomDoc had only " + ", ".join(f"{k} PN {v}" for k, v in ln.supplier_pns.items())
+    return rec_o, note
+
+
+def write_bom_summary(wb, results: list[LineResult], meta: dict) -> None:
+    """First sheet: BOM in the Sportable layout (designators, description, quantities, two
+    manufacturer/MPN pairs - BomDoc values and the tool's best choice - and costing)."""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    cur, build, att = meta["currency"], meta["build_qty"], meta["attrition"]
+    ws = wb.create_sheet("BOM Summary", 0)
+    wb.active = 0
+    att_txt = f" + {att:g}%" if att else ""
+    headers = ["Designator", "Description", "Quantity", f"QTY {build}{att_txt}",
+               "Manufacturer 1", "Manufacturer Part Number 1", "Manufacturer 2", "Manufacturer Part Number 2",
+               "Distributor", "Distributor Part Number", "Order Qty", f"Unit Price ({cur})", f"Ext. Price ({cur})",
+               "Stock", "Lead (wks)", "Note"]
+    font = Font(name="Tahoma", size=10)
+    bold = Font(name="Tahoma", size=10, bold=True)
+    thin = Side(style="thin")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    hdr_fill = PatternFill("solid", fgColor="D3D3D3")
+    diff_fill = PatternFill("solid", fgColor="FFF2CC")    # best choice differs from BomDoc
+    warn_fill = PatternFill("solid", fgColor="F8CBAD")    # nothing to buy / not costed
+    wrap = Alignment(wrap_text=True, vertical="center")
+    centre = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    for ci, h in enumerate(headers, 1):
+        c = ws.cell(row=1, column=ci, value=h)
+        c.font, c.fill, c.alignment, c.border = font, hdr_fill, wrap, border
+    ws.row_dimensions[1].height = 26.4
+
+    def first_des(res: LineResult):
+        return _natural_key(res.line.designators[0]) if res.line.designators else [chr(126)]
+
+    r = 2
+    for res in sorted(results, key=first_des):
+        ln = res.line
+        o, note = best_choice(res)
+        qpb = ln.qty_per_board if ln.qty_per_board is not None else 1
+        if ln.qty_per_board is None:
+            note += "; qty/board assumed 1"
+        order_qty = o.order_qty if o and o.ext_price_target is not None else None
+        costed = o is not None and res.status != STATUS_SUGGEST and o.ext_price_target is not None
+        row = [", ".join(ln.designators), ln.description or ln.comment, qpb,
+               f"=C{r}*{build}+ROUNDUP(C{r}*{build}*{att / 100:g},0)" if att else f"=C{r}*{build}",
+               ln.manufacturer, ln.mpn,
+               o.manufacturer if o else "", o.mpn if o else "",
+               o.distributor if o else "", o.dist_pn if o else "", order_qty,
+               _r(o.unit_price_target) if costed else None,
+               f"=K{r}*L{r}" if costed else None,
+               o.stock if o else None, o.lead_weeks if o else None, note]
+        for ci, v in enumerate(row, 1):
+            c = ws.cell(row=r, column=ci, value=v)
+            c.font, c.border = font, border
+            c.alignment = centre if ci in (3, 4, 11, 14, 15) else wrap
+            if ci == 12:
+                c.number_format = "#,##0.0000"
+            elif ci == 13:
+                c.number_format = "#,##0.00"
+        if o is None or res.status == STATUS_SUGGEST:
+            for ci in (7, 8, 16):
+                ws.cell(row=r, column=ci).fill = warn_fill
+        elif not ln.mpn or norm_mpn(o.mpn) != norm_mpn(ln.mpn):
+            for ci in (7, 8):
+                ws.cell(row=r, column=ci).fill = diff_fill
+        if o is not None and o.url:
+            c = ws.cell(row=r, column=10)
+            c.hyperlink = o.url
+            c.font = Font(name="Tahoma", size=10, color="0563C1", underline="single")
+        ws.row_dimensions[r].height = 26.4
+        r += 1
+    last = r - 1
+    # totals
+    ws.cell(row=r, column=12, value="Total").font = bold
+    t = ws.cell(row=r, column=13, value=f"=SUM(M2:M{max(last, 2)})")
+    t.font, t.number_format = bold, "#,##0.00"
+    ws.cell(row=r + 1, column=12, value="Per board").font = bold
+    pb = ws.cell(row=r + 1, column=13, value=f"=IFERROR(M{r}/{build},0)")
+    pb.font, pb.number_format = bold, "#,##0.00"
+    ws.cell(row=r + 3, column=1, value=(
+        "Manufacturer 1 / MPN 1 = values in the BomDoc.  Manufacturer 2 / MPN 2 = the tool's best choice "
+        "(cheapest in-stock option, trusted manufacturers first). Yellow = best choice differs from the BomDoc; "
+        "red = nothing suitable in stock or not costed. Prices exclude shipping, duties/VAT.")).font = \
+        Font(name="Tahoma", size=9, italic=True)
+    widths = [79, 62, 12, 13, 26, 28, 26, 28, 12, 26, 10, 13, 14, 10, 10, 48]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(last, 1)}"
 
 
 def _r(v: Optional[float], nd: int = 4):
@@ -1635,7 +1904,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--attrition", type=float, default=0.0, help="Extra %% to order per line (default 0)")
     ap.add_argument("--prjpcb", help="Path to .PrjPcb (default: auto-detect next to the BomDoc)")
     ap.add_argument("--quantities", help="Optional ActiveBOM/Report Manager export (csv/xlsx) to take quantities from")
-    ap.add_argument("--out", help="Output .xlsx (default: <BomDoc name>_costed_<date>.xlsx next to the BomDoc)")
+    ap.add_argument("--out", help="Output .xlsx (default: <BomDoc name>_costed[_DigiKey|_Mouser]_<YYYYMMDD_HHMMSS>.xlsx next to the BomDoc)")
     ap.add_argument("--config", help="settings.json path (default: config/settings.json next to this script)")
     ap.add_argument("--trusted", help="trusted_manufacturers.json path")
     ap.add_argument("--no-cache", action="store_true", help="Ignore and don't write the API cache")
@@ -1643,15 +1912,32 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--strict", action="store_true",
                     help="Don't guess: skip lines with no MPN (unless a complete generic passive spec) "
                          "or no manufacturer; list them on the Needs Data sheet")
-    ap.add_argument("--only-digikey", action="store_true")
-    ap.add_argument("--only-mouser", action="store_true")
+    ap.add_argument("--distributor", type=lambda v: parse_distributor(v) or v, choices=DISTRIBUTOR_CHOICES,
+                    help="Distributor(s) to query: digikey, mouser or both "
+                         "(default: settings.json 'default_distributor', else both)")
+    ap.add_argument("--only-digikey", action="store_true", help="Same as --distributor digikey")
+    ap.add_argument("--only-mouser", action="store_true", help="Same as --distributor mouser")
     args = ap.parse_args(argv)
+    if args.only_digikey and args.only_mouser:
+        ap.error("--only-digikey and --only-mouser are mutually exclusive")
+    flag_choice = "digikey" if args.only_digikey else "mouser" if args.only_mouser else None
+    if args.distributor and flag_choice and args.distributor != flag_choice:
+        ap.error(f"--distributor {args.distributor} conflicts with --only-{flag_choice}")
 
     bomdoc = Path(args.bomdoc).expanduser().resolve()
     if not bomdoc.exists():
         print(f"BomDoc not found: {bomdoc}", file=sys.stderr)
         return 2
     settings = load_settings(args.config)
+    distributor = args.distributor or flag_choice
+    if distributor is None:
+        distributor = parse_distributor(settings.get("default_distributor"))
+        if distributor is None:
+            print(f"Ignoring invalid default_distributor {settings.get('default_distributor')!r} in settings; "
+                  "using both.", file=sys.stderr)
+            distributor = "both"
+    use_dk, use_mo = distributor in ("both", "digikey"), distributor in ("both", "mouser")
+    print(f"Distributor(s): {DISTRIBUTOR_LABELS[distributor]}")
     trusted = TrustedList(Path(args.trusted) if args.trusted else HERE / "config" / "trusted_manufacturers.json")
     warnings: list[str] = []
 
@@ -1693,25 +1979,28 @@ def main(argv: Optional[list[str]] = None) -> int:
     warnings.append("Multi-channel / repeated sheets and assembly variants are NOT expanded; check quantities "
                     "for those designs against Altium's own BOM.")
 
+    dist_tag = {"digikey": "_DigiKey", "mouser": "_Mouser"}.get(distributor, "")
     out = Path(args.out) if args.out else bomdoc.with_name(
-        f"{bomdoc.stem}_costed_{_dt.date.today():%Y%m%d}.xlsx")
+        f"{bomdoc.stem}_costed{dist_tag}_{_dt.datetime.now():%Y%m%d_%H%M%S}.xlsx")
     meta = {"bomdoc": str(bomdoc), "build_qty": args.build_qty, "attrition": args.attrition,
-            "currency": settings["currency"], "strict": args.strict, "run_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
+            "currency": settings["currency"], "strict": args.strict, "distributor": DISTRIBUTOR_LABELS[distributor], "run_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
 
     cache = Cache(HERE / ".bom_api_cache.json", settings.get("cache_hours", 12), enabled=not args.no_cache)
     dk = mo = None
     if not args.dry_run:
-        if not args.only_mouser:
+        if use_dk:
             dk = DigiKey(settings["digikey"], cache)
             if not dk.enabled:
                 warnings.append("Digi-Key credentials missing - Digi-Key columns left blank.")
-        if not args.only_digikey:
+        if use_mo:
             mo = Mouser(settings["mouser"], cache)
             if not mo.enabled:
                 warnings.append("Mouser API key missing - Mouser columns left blank.")
         if not ((dk and dk.enabled) or (mo and mo.enabled)):
-            print("No distributor credentials configured. Set DIGIKEY_CLIENT_ID/DIGIKEY_CLIENT_SECRET and/or "
-                  "MOUSER_API_KEY, or fill config/settings.json. Use --dry-run to test parsing.", file=sys.stderr)
+            need = {"both": "DIGIKEY_CLIENT_ID/DIGIKEY_CLIENT_SECRET and/or MOUSER_API_KEY",
+                    "digikey": "DIGIKEY_CLIENT_ID/DIGIKEY_CLIENT_SECRET", "mouser": "MOUSER_API_KEY"}[distributor]
+            print(f"No credentials for {DISTRIBUTOR_LABELS[distributor]}. Set {need}, or fill config/settings.json "
+                  "(or choose another --distributor). Use --dry-run to test parsing.", file=sys.stderr)
             return 4
     else:
         warnings.append("Dry run - no distributor data requested.")

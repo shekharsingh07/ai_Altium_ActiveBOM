@@ -12,14 +12,15 @@ Your original `.BomDoc` is never modified.
 - **Picks the best option.** Offers that can ship the full quantity from stock come first. Among those, trusted manufacturers rank first, then the lowest extended cost, then the shortest lead time.
 - **Suggests alternatives** when stock is short or a part is obsolete, EOL or NRND. Sources are other BomDoc part choices, Digi-Key substitutions, Mouser suggested replacements, and a keyword search limited to trusted, in-stock parts.
 - **Matches generic passives.** Resistors, ceramic capacitors and inductors that have no MPN are matched by value and package, and each match is checked against the part description.
-- **Flags missing data.** Lines with missing data go on a *Needs Data* sheet with a suggested fix. In `--strict` mode, lines that are too incomplete to price safely are skipped.
+- **Flags missing data and suggests parts.** Lines with missing data go on a *Needs Data* sheet with a suggested fix. Lines with no MPN or no manufacturer get a suggested in-stock part and an alternative from a different manufacturer, ready to paste into Altium. In `--strict` mode these suggestions are shown but not included in the totals.
 
 ## Output workbook
 
 | Sheet | Contents |
 |---|---|
+| **BOM Summary** | First sheet, in the Sportable BOM layout: designators, description, quantities, Manufacturer/MPN 1 from the BomDoc, Manufacturer/MPN 2 = best choice, distributor, price and notes |
 | **Costed BOM** | BOM, Digi-Key, Mouser, Best Option and Alternative column groups, plus notes |
-| **Needs Data** | Lines with missing MPN, manufacturer, value or package, and how to fix them in Altium |
+| **Needs Data** | Lines with missing MPN, manufacturer, value or package, a suggested part and alternative for each, and how to fix them in Altium |
 | **Summary** | Live formulas for line counts by status, planned total, cost per board and spend by distributor |
 | **Run Notes** | Parsing and quantity warnings, missing credentials, missing FX rates |
 
@@ -52,7 +53,7 @@ DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET, MOUSER_API_KEY
 
 ### Getting API keys
 
-- **Digi-Key:** go to [developer.digikey.com](https://developer.digikey.com), create an organisation and a *production* app with the *Product Information V4* API, then copy the Client ID and Client Secret. For ZA pricing, use `locale_site: "ZA"` and `locale_currency: "ZAR"`.
+- **Digi-Key:** go to [developer.digikey.com](https://developer.digikey.com), create an organisation and a *production* app with the *Product Information V4* API, then copy the Client ID and Client Secret. Pricing defaults to USD from the ZA site (`locale_site: "ZA"`, `locale_currency: "USD"`). Set `fx_rates_to_target` (e.g. `{"ZAR": 0.059}`) so Mouser prices in rand are converted.
 - **Mouser:** go to mouser.co.za, then My Account → APIs, and request a *Search API* key.
 
 ## Usage
@@ -60,11 +61,13 @@ DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET, MOUSER_API_KEY
 ```bash
 python bom_costing.py "path/to/Project.BomDoc" --build-qty 100 [--attrition 2]
        [--quantities export.csv] [--prjpcb path.PrjPcb] [--out costed.xlsx]
-       [--strict] [--only-digikey | --only-mouser] [--no-cache] [--dry-run]
+       [--strict] [--distributor digikey|mouser|both] [--no-cache] [--dry-run]
 ```
 
+- `--distributor` picks which distributor(s) to query. Without it, the tool uses `default_distributor` from `config/settings.json` (`"both"` if not set). `--only-digikey` and `--only-mouser` still work as shortcuts.
+
 - `--dry-run` parses the BomDoc and quantities without making any API calls. It works offline.
-- By default the output is written beside the BomDoc as `<BomDoc name>_costed_<YYYYMMDD>.xlsx`.
+- By default the output is written beside the BomDoc as `<BomDoc name>_costed_<YYYYMMDD_HHMMSS>.xlsx`, with `_DigiKey` or `_Mouser` after `costed` when only one distributor is used (e.g. `Project_costed_Mouser_20261208_143005.xlsx`). `--out` sets the name yourself.
 - Mouser allows about 30 calls a minute and 1,000 a day. Results are cached for 12 hours in `.bom_api_cache.json`, so re-runs are fast.
 
 ## Using it as a Claude Skill
