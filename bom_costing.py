@@ -1177,6 +1177,7 @@ STATUS_NOTFOUND = "Not found"
 STATUS_NOPRICE = "No price"
 STATUS_SKIPPED = "Needs data - skipped"
 STATUS_SUGGEST = "Needs data - suggestion only"
+STATUS_DRYRUN = "dry run"
 
 
 def best_offer(offers: list[Offer], need: int, trusted: TrustedList, prefer_trusted: bool) -> tuple[Optional[Offer], str]:
@@ -1247,7 +1248,8 @@ class LineResult:
                     f"{(self.alt.manufacturer + ' ' + self.alt.mpn) if self.alt else 'none'} - add MPN in Altium"), None
         if self.suggested and self.status == STATUS_OK and b is self.suggested:
             alt = f"; alt {self.alt.manufacturer} {self.alt.mpn}" if self.alt else ""
-            return f"Buy {b.distributor} {b.dist_pn} (suggested {b.manufacturer} {b.mpn} - verify{alt})", b
+            risk = f"; lifecycle risk: {b.lifecycle}" if b.is_risky_lifecycle else ""
+            return f"Buy {b.distributor} {b.dist_pn} (suggested {b.manufacturer} {b.mpn} - verify{alt}{risk})", b
         if self.status == STATUS_OK and b and not b.is_risky_lifecycle:
             if self.parametric:
                 return f"Buy {b.distributor} {b.dist_pn} ({b.manufacturer} {b.mpn}) - generic match, check specs", b
@@ -1420,7 +1422,7 @@ class Engine:
         cands: list[tuple[Offer, str]] = []
         for offs, basis in pools:
             cands += [(o, basis) for o in offs if o.ext_price_target is not None and o.stock >= o.order_qty]
-        if not cands and (ln.passive is None or not ln.passive.usable):
+        if all(c[0].is_risky_lifecycle for c in cands) and (ln.passive is None or not ln.passive.usable):
             offs = self.description_offers(res, exclude={norm_mpn(ln.mpn)} if ln.mpn else set())
             self.price(offs, need)
             cands += [(o, "description match") for o in offs
@@ -1428,6 +1430,10 @@ class Engine:
         if not cands:
             res.alt_note = "No in-stock part found to suggest - manual sourcing needed"
             return
+        # obsolete / EOL / NRND parts are only suggested when no active part is in stock
+        active = [c for c in cands if not c[0].is_risky_lifecycle]
+        if active:
+            cands = active
         pt = self.s.get("prefer_trusted_for_best", True)
 
         def key(c):
@@ -1455,6 +1461,8 @@ class Engine:
                 res.alt_note += "; NOT on trusted list"
         else:
             res.alt_note = "Only one in-stock match found"
+        if res.suggested.is_risky_lifecycle:
+            res.alt_note += f"; suggested part lifecycle: {res.suggested.lifecycle} (no active part in stock)"
         ln.mpn_source = f"SUGGESTED ({res.suggest_source}) - verify"
         if res.suggest_source == "description match":
             res.alt_note += "; description-based: check form/fit/function & footprint"
@@ -1775,8 +1783,13 @@ def write_xlsx(path: Path, results: list[LineResult], meta: dict, warnings: list
 
 def best_choice(res: LineResult) -> tuple[Optional[Offer], str]:
     """The part the tool would buy for this line, plus a short note."""
+    if res.status == STATUS_DRYRUN:
+        return None, "Dry run - not queried"
     if res.status == STATUS_SUGGEST and res.suggested:
-        return res.suggested, "Suggestion only (strict mode) - not costed"
+        note = "Suggestion only (strict mode) - not costed"
+        if res.suggested.is_risky_lifecycle:
+            note += f"; lifecycle risk: {res.suggested.lifecycle}"
+        return res.suggested, note
     rec_txt, rec_o = res.recommendation()
     if rec_o is None:
         return None, rec_txt
@@ -1795,6 +1808,8 @@ def best_choice(res: LineResult) -> tuple[Optional[Offer], str]:
         note = "In stock"
     else:
         note = rec_txt
+    if rec_o.is_risky_lifecycle and "lifecycle" not in note.lower():
+        note += f"; lifecycle risk: {rec_o.lifecycle}"
     if not ln.mpn and ln.supplier_pns:
         note += "; BomDoc had only " + ", ".join(f"{k} PN {v}" for k, v in ln.supplier_pns.items())
     return rec_o, note
@@ -1857,7 +1872,11 @@ def write_bom_summary(wb, results: list[LineResult], meta: dict) -> None:
                 c.number_format = "#,##0.0000"
             elif ci == 13:
                 c.number_format = "#,##0.00"
-        if o is None or res.status == STATUS_SUGGEST:
+        # red = nothing that can ship the full order qty from stock, or not costed
+        can_ship = costed and o.order_qty is not None and o.stock >= o.order_qty
+        if res.status == STATUS_DRYRUN:
+            pass
+        elif not can_ship:
             for ci in (7, 8, 16):
                 ws.cell(row=r, column=ci).fill = warn_fill
         elif not ln.mpn or norm_mpn(o.mpn) != norm_mpn(ln.mpn):
@@ -2012,7 +2031,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             if args.dry_run:
                 qpb = ln.qty_per_board if ln.qty_per_board is not None else 1
                 results.append(LineResult(line=ln, need=int(math.ceil(qpb * args.build_qty * (1 + args.attrition / 100))),
-                                          status=STATUS_SKIPPED if ln.skip_reason else "dry run"))
+                                          status=STATUS_SKIPPED if ln.skip_reason else STATUS_DRYRUN))
                 continue
             print(f"  [{ln.index}/{len(lines)}] {ln.mpn or ln.design_item_id} ...", end="", flush=True)
             res = engine.run_line(ln, args.build_qty, args.attrition)
