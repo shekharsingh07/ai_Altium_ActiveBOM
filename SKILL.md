@@ -37,6 +37,9 @@ Credentials may also come from env vars `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SEC
      "both") and pass `--distributor digikey|mouser|both`. If they don't say, don't ask: leave the flag
      off and the tool uses `default_distributor` from settings.json (`"both"` unless changed).
    - Normal or `--strict` mode (see *Missing BOM data*). Suggest strict for production / quote runs.
+   - Output folder: only if the user names one ("save it in C:\Quotes") pass `--out-dir "<folder>"`
+     (created if missing). Don't ask otherwise: the tool uses `output_dir` from settings.json, else the
+     BomDoc's folder.
 2. **Make sure the tool folder is reachable** (connected folder, or ask for access to
    `...\Claude Skills`). Install deps if needed: `pip install -r requirements.txt`.
 3. **Check API reachability before running.** From the shell you'll run in:
@@ -51,7 +54,7 @@ Credentials may also come from env vars `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SEC
    ```
    python bom_costing.py "<path>\Project.BomDoc" --build-qty 100 [--attrition 2]
           [--quantities export.csv] [--prjpcb path.PrjPcb] [--out costed.xlsx]
-          [--strict] [--distributor digikey|mouser|both] [--no-cache] [--dry-run]
+          [--out-dir "<folder>"] [--strict] [--distributor digikey|mouser|both] [--no-cache] [--dry-run]
    ```
    `--distributor` also accepts `Digi-Key`, `dk`, etc.; `--only-digikey` / `--only-mouser` still work.
    With a single distributor, the other distributor's columns stay blank and best option, alternatives and
@@ -59,7 +62,9 @@ Credentials may also come from env vars `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SEC
    On the user's Windows machine: `py "C:\Users\ShekharSingh\Desktop\Projects\Tools\Claude Skills\ai_Altium_ActiveBOM\bom_costing.py" "<BomDoc>" --build-qty 100`.
    Output defaults to `<BomDoc name>_costed_<YYYYMMDD_HHMMSS>.xlsx` beside the BomDoc, with `_DigiKey` or
    `_Mouser` after `costed` when only one distributor is used (e.g. `Project_costed_Mouser_20261208_143005.xlsx`),
-   so runs never overwrite each other. `--out` overrides the name as given.
+   so runs never overwrite each other. `--out-dir` (or `output_dir` in settings.json) saves it in another
+   folder instead, created if missing; `--out-dir` wins over the setting. `--out` sets the file name: a bare
+   name goes in the output folder, a path with its own folder is used as given. Tell the user where the file was written.
    Mouser allows ~30 calls/min and 1,000/day, so a 100-line BOM takes a few minutes; results are
    cached for 12 h in `.bom_api_cache.json` so re-runs (e.g. different build qty) are fast.
 5. **Report back** in 3-6 lines: which distributor(s) were queried, planned total and cost per board, how many lines are in stock /

@@ -767,6 +767,7 @@ DEFAULT_SETTINGS = {
     "max_alternatives_checked": 6,
     "prefer_trusted_for_best": True,
     "default_distributor": "both",   # "both" | "digikey" | "mouser" - used when --distributor is not given
+    "output_dir": "",                # folder for the costed .xlsx when --out-dir is not given; "" = next to the BomDoc
 }
 
 DISTRIBUTOR_CHOICES = ("both", "digikey", "mouser")
@@ -1923,7 +1924,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--attrition", type=float, default=0.0, help="Extra %% to order per line (default 0)")
     ap.add_argument("--prjpcb", help="Path to .PrjPcb (default: auto-detect next to the BomDoc)")
     ap.add_argument("--quantities", help="Optional ActiveBOM/Report Manager export (csv/xlsx) to take quantities from")
-    ap.add_argument("--out", help="Output .xlsx (default: <BomDoc name>_costed[_DigiKey|_Mouser]_<YYYYMMDD_HHMMSS>.xlsx next to the BomDoc)")
+    ap.add_argument("--out", help="Output .xlsx (default: <BomDoc name>_costed[_DigiKey|_Mouser]_<YYYYMMDD_HHMMSS>.xlsx "
+                                  "in the output folder)")
+    ap.add_argument("--out-dir", help="Folder to save the costed .xlsx in, created if missing "
+                                      "(default: settings.json 'output_dir', else next to the BomDoc). "
+                                      "A bare --out file name is placed in this folder.")
     ap.add_argument("--config", help="settings.json path (default: config/settings.json next to this script)")
     ap.add_argument("--trusted", help="trusted_manufacturers.json path")
     ap.add_argument("--no-cache", action="store_true", help="Ignore and don't write the API cache")
@@ -1999,8 +2004,24 @@ def main(argv: Optional[list[str]] = None) -> int:
                     "for those designs against Altium's own BOM.")
 
     dist_tag = {"digikey": "_DigiKey", "mouser": "_Mouser"}.get(distributor, "")
-    out = Path(args.out) if args.out else bomdoc.with_name(
-        f"{bomdoc.stem}_costed{dist_tag}_{_dt.datetime.now():%Y%m%d_%H%M%S}.xlsx")
+    out_dir_setting = args.out_dir or settings.get("output_dir") or ""
+    out_dir = (Path(os.path.expandvars(out_dir_setting)).expanduser().resolve()
+               if str(out_dir_setting).strip() else None)
+    if args.out:
+        out = Path(args.out).expanduser()
+        # A bare file name goes into the output folder; a path with its own folder is used as given.
+        if out_dir is not None and not out.is_absolute() and out.parent == Path("."):
+            out = out_dir / out
+    else:
+        out = (out_dir or bomdoc.parent) / f"{bomdoc.stem}_costed{dist_tag}_{_dt.datetime.now():%Y%m%d_%H%M%S}.xlsx"
+    out = out.resolve()
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"Cannot create output folder {out.parent}: {e}", file=sys.stderr)
+        return 2
+    if out_dir is not None:
+        print(f"Output folder: {out.parent}")
     meta = {"bomdoc": str(bomdoc), "build_qty": args.build_qty, "attrition": args.attrition,
             "currency": settings["currency"], "strict": args.strict, "distributor": DISTRIBUTOR_LABELS[distributor], "run_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
 

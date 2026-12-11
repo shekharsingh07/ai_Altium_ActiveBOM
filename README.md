@@ -22,6 +22,7 @@ Your original `.BomDoc` is never modified.
 | **Reads the BomDoc** | Reads each BOM line and its part choices (manufacturer, MPN, supplier part numbers). Graphical, mechanical and "no BOM" items are skipped. |
 | **Works out quantities** | Counts unique designators per component from the project's `.SchDoc`s, found through the `.PrjPcb`. You can instead supply an Altium quantity export with `--quantities`. You need the export for multi-channel designs and assembly variants. |
 | **Lets you choose distributors** | Query Digi-Key, Mouser or both with `--distributor`. If you don't specify one, the tool uses `default_distributor` from `settings.json`, which is "both" unless you change it. |
+| **Saves where you want** | Saves a new timestamped workbook next to the BomDoc, or in any folder you choose with `--out-dir` or the `output_dir` setting. The folder is created if it doesn't exist. |
 | **Prices every line** | Looks parts up with the official Digi-Key Product Information API v4 and the Mouser Search API v1. Each order quantity is raised to the minimum order quantity, rounded to the order multiple, and priced at the matching price break. |
 | **Picks the best option** | Offers that can ship the full quantity from stock come first. Among those, trusted manufacturers rank first, then the lowest total cost, then the shortest lead time. |
 | **Suggests alternatives** | Looks for alternatives when stock is short or a part is obsolete, end-of-life or not recommended for new designs. Sources are other part choices in the BomDoc, Digi-Key substitutions, Mouser suggested replacements, and a keyword search limited to trusted, in-stock parts. |
@@ -89,6 +90,7 @@ Open `config/settings.json` and fill in the keys:
 {
   "currency": "USD",
   "default_distributor": "both",
+  "output_dir": "",
   "digikey": { "client_id": "YOUR_ID", "client_secret": "YOUR_SECRET" },
   "mouser":  { "api_key": "YOUR_KEY" },
   "fx_rates_to_target": { "ZAR": 0.059 }
@@ -133,7 +135,7 @@ Check that the number of BOM lines and the quantities look right. Warnings are l
      [1/84] RC0603FR-0710KL ... OK - in stock -> Digi-Key
      [2/84] GRM188R71H104KA93D ... OK - in stock -> Mouser
    ```
-5. **Open the workbook.** It is saved next to the BomDoc as:
+5. **Open the workbook.** It is saved next to the BomDoc, or in the folder given by `--out-dir` or `output_dir`, as:
    - `Project_costed_20261209_101530.xlsx` when both distributors are queried
    - `Project_costed_DigiKey_20261209_101530.xlsx` for Digi-Key only
    - `Project_costed_Mouser_20261209_101530.xlsx` for Mouser only
@@ -155,7 +157,7 @@ py bom_costing.py "<path\to\Project.BomDoc>" --build-qty <boards>
    [--strict]
    [--quantities "<export.csv|.xlsx>"]
    [--prjpcb "<path\to\Project.PrjPcb>"]
-   [--out "<output.xlsx>"]
+   [--out "<output.xlsx>"] [--out-dir "<folder>"]
    [--config "<settings.json>"] [--trusted "<trusted_manufacturers.json>"]
    [--no-cache] [--dry-run]
 ```
@@ -182,8 +184,14 @@ py bom_costing.py "<BomDoc>" --build-qty <boards> --quantities "<Altium BOM expo
 # Project file is not next to the BomDoc
 py bom_costing.py "<BomDoc>" --build-qty <boards> --prjpcb "<Project.PrjPcb>"
 
+# Save the workbook in a specific folder (created if missing), keeping the automatic name
+py bom_costing.py "<BomDoc>" --build-qty <boards> --out-dir "<C:\Quotes\Project>"
+
 # Choose the output file name
 py bom_costing.py "<BomDoc>" --build-qty <boards> --out "<C:\Quotes\Project_100pcs.xlsx>"
+
+# Choose the file name and put it in the output folder
+py bom_costing.py "<BomDoc>" --build-qty <boards> --out-dir "<C:\Quotes\Project>" --out "<Project_100pcs.xlsx>"
 
 # Fetch fresh prices instead of using the 12-hour cache
 py bom_costing.py "<BomDoc>" --build-qty <boards> --no-cache
@@ -207,7 +215,8 @@ py bom_costing.py "<BomDoc>" --build-qty 1000
 | `--strict` | No | off | Don't guess. Lines with no MPN or no manufacturer are not costed. A suggested part is shown on *Needs Data* for review. Generic passives are only searched when the value and package are given; capacitors also need a voltage. |
 | `--quantities FILE` | No | from schematics | Altium BOM / Report Manager export (`.csv` or `.xlsx`) with a `Quantity` column. Lines are matched by MPN, or by Design Item ID and Comment. |
 | `--prjpcb FILE` | No | auto-detect | The `.PrjPcb` to read schematics from. |
-| `--out FILE` | No | auto-named | Output `.xlsx` path, used exactly as given. |
+| `--out FILE` | No | auto-named | Output `.xlsx` name. A bare file name is saved in the output folder; a path with its own folder is used exactly as given. |
+| `--out-dir DIR` | No | `output_dir`, else the BomDoc's folder | Folder to save the workbook in. Created if it doesn't exist. |
 | `--config FILE` | No | `config/settings.json` | Alternative settings file. |
 | `--trusted FILE` | No | `config/trusted_manufacturers.json` | Alternative trusted-manufacturer list. |
 | `--no-cache` | No | off | Don't read or write `.bom_api_cache.json`. |
@@ -222,6 +231,7 @@ py bom_costing.py "<BomDoc>" --build-qty 1000
 |---|---|---|
 | `currency` | `"USD"` | Currency used for all prices in the workbook. |
 | `default_distributor` | `"both"` | Distributor(s) used when `--distributor` is not given: `"both"`, `"digikey"` or `"mouser"`. |
+| `output_dir` | `""` | Folder for the costed workbook when `--out-dir` is not given, e.g. `"C:\\Quotes"` (backslashes doubled in JSON). Empty means next to the BomDoc. Environment variables such as `%USERPROFILE%` are expanded. |
 | `digikey.client_id`, `digikey.client_secret` | | Digi-Key API credentials. |
 | `digikey.locale_site` | `"ZA"` | Digi-Key site to price from. |
 | `digikey.locale_currency` | `"USD"` | Currency Digi-Key returns prices in. |

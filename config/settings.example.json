@@ -1,6 +1,7 @@
 {
   "currency": "USD",
   "default_distributor": "both",
+  "output_dir": "",
   "digikey": {
     "client_id": "",
     "client_secret": "",
